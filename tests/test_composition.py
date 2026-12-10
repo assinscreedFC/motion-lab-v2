@@ -81,9 +81,10 @@ def test_main_keeps_measures_when_composition_fails(tmp_path, capsys, monkeypatc
     def boom(*args, **kwargs):
         raise subprocess.CalledProcessError(1, "ffmpeg")
 
-    # film muet et sans visage : volume et cadrage ont leurs propres tests (test_controle, test_cadrage)
+    # film muet et sans visage : volume, cadrage et yeux ont leurs propres tests (test_controle, test_cadrage)
     monkeypatch.setattr(controle, "mesure_loudnorm", lambda path: {"input_i": "-10.0"})
     monkeypatch.setattr(controle.cadrage, "controle_cadrage", lambda video, plans, fin=None: [])
+    monkeypatch.setattr(controle, "yeux_aux_coupes", lambda video, instants: [])
 
     monkeypatch.setattr(controle, "planches_composition", boom)
     failures, sheets = controle.check_reel(folder)
