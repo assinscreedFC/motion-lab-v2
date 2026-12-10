@@ -1,0 +1,9 @@
+line-length = 120
+extend-exclude = ["tools/matting", "vendor"]
+
+[lint]
+select = ["E", "F", "W", "I", "B"]
+ignore = [
+    "E741",  # « l » pour une ligne de texte : lisible dans ce code
+    "B905",  # zip(strict=…) : les séquences zippées ici ont la même longueur par construction
+]
