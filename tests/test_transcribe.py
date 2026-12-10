@@ -40,3 +40,22 @@ def test_main_ecrit_json_et_texte_horodate(tmp_path, monkeypatch, capsys):
                      "words": [{"start": 0.123, "end": 0.5, "word": " Salut", "p": 0.988}]}]
     assert appels["init"] == (t.MODEL, "cuda", "float16") and appels["kw"]["language"] == "fr"
     assert "Salut" in capsys.readouterr().out
+
+
+def test_add_cuda_dlls_ne_fait_rien_sans_add_dll_directory(monkeypatch):
+    monkeypatch.delattr(t.os, "add_dll_directory", raising=False)
+    t.add_cuda_dlls()
+
+
+def test_appareil_et_precision_reglables_par_variable(monkeypatch):
+    import importlib
+
+    monkeypatch.setenv("MOTION_LAB_WHISPER_DEVICE", "cpu")
+    monkeypatch.setenv("MOTION_LAB_WHISPER_COMPUTE", "int8")
+    try:
+        module = importlib.reload(t)
+        assert (module.DEVICE, module.COMPUTE) == ("cpu", "int8")
+    finally:
+        monkeypatch.delenv("MOTION_LAB_WHISPER_DEVICE")
+        monkeypatch.delenv("MOTION_LAB_WHISPER_COMPUTE")
+        importlib.reload(t)

@@ -1,68 +1,159 @@
 # motion-lab
 
-Chaîne d'outils Python pour fabriquer des vidéos verticales (1080x1920) à partir d'une prise face caméra : dérush automatique, contrôles de qualité mesurés, assemblage final.
+[![tests](https://github.com/assinscreedFC/motion-lab-v2/actions/workflows/tests.yml/badge.svg)](https://github.com/assinscreedFC/motion-lab-v2/actions/workflows/tests.yml)
+![python](https://img.shields.io/badge/python-3.11%2B-blue)
+![license](https://img.shields.io/badge/license-MIT-green)
 
-## Ce que fait la chaîne
+**Measured quality control for vertical talking-head videos (Reels, TikTok, Shorts).** It also automates the rough cut.
 
-- **Dérush** (`derush.py`, `transcribe.py`, `phrases.py`) : transcription Whisper, comparaison au texte du prompteur, retrait des hésitations et des reprises, découpe fine aux bornes des mots.
-- **Clignements et regard** (`clignements.py`, `eye_contact.py`) : détection des yeux fermés juste après un saut de prise (MediaPipe), avance de la prise dans un silence ; correction du regard par l'API NVIDIA Maxine Eye Contact (optionnelle).
-- **Calage des mots** (`align.py`, `mots_piece.py`) : alignement forcé mot à mot, timing des syllabes.
-- **Cadrage du visage** (`cadrage.py`) : mesure de la hauteur des yeux par plan et décalage de la vidéo.
-- **Contrôle** (`controle.py`, `marges.py`, `frise.py`, `composition.py`, `planche.py`, `aveugle.py`) : scène trop courte, gel avant une coupe, carton sur du noir, contenu hors des marges des réseaux, yeux fermés aux coupes, volume (LUFS), yeux hors cadrage ; planches PNG à relire.
-- **Assemblage** (`assemble.py`, `scene_remotion.py`, `verrou_rendu.py`, `sfx_index.py`, `respirations.py`) : fiche `montage.json` vers rendu Remotion, traitement de la voix, mastering (-10 LUFS, limiteur), contrôles. Un verrou de fichier garantit un seul rendu Remotion à la fois.
-- Divers : `matte.py` (détourage vidéo, RVM / BiRefNet), `om.py` (appel d'outils d'analyse OpenMontage installés à part).
+[Version française](README.fr.md)
 
-## Prérequis
+You film yourself reading a script and do many retakes. Turning that footage into a short usually means scrubbing a timeline by hand and hoping nobody notices the blink after a cut. motion-lab does those steps in a reproducible way, with measurements rather than eyeballing:
 
-- Python 3.11 ou plus (testé en 3.13)
-- `ffmpeg` et `ffprobe` dans le PATH
-- Node.js (`npx`) et un **projet Remotion** pour `assemble.py` et `scene_remotion.py` : ce dépôt ne le contient pas. Il est attendu dans `studio/` (ou à l'emplacement donné par `MOTION_LAB_STUDIO`) avec une composition `Reel` et, pour les scènes, des compositions `<code>-Scene-Tall` / `<code>-Scene-Wide`.
-- Optionnel : [DeepFilterNet](https://github.com/Rikorose/DeepFilterNet) (`deep-filter`, ou variable `DEEP_FILTER`) pour le débruitage de la voix ; clients NIM de NVIDIA dans `tools/nim-clients/eye-contact` et clé dans `.env` pour le regard.
+- **Automatic rough cut from a script.** For each sentence of your teleprompter text, it keeps the last good take. It also removes pauses, fillers ("euh") and off-script talk, and cuts on word boundaries.
+- **Blinks at cuts.** A cut followed by closed eyes within 0.2 s reads as a mistake. The tool detects it (MediaPipe) and shifts the take start into a silence where the eyes are open.
+- **Face framing.** It measures eye height per shot and offsets the video, so the face stays clear of captions and of the app's UI.
+- **Pre-publish checks** that fail with exit code 1:
+  - content inside the zones Instagram and TikTok cover with their UI;
+  - a frozen image just before a cut;
+  - a scene shorter than its shot;
+  - a closing card shown over black;
+  - closed eyes at cuts;
+  - loudness (LUFS).
+- **Review sheets** (PNG) for what cannot be measured:
+  - a timeline strip with frames, waveform, spoken words and sound effects;
+  - per-shot composition contact sheets;
+  - a "blind test" pack, so a reviewer with no context can say what each scene shows.
+- **Remotion assembly helpers.** A render queue with a crash-safe file lock: one render at a time, a dead process's lock is reclaimed, and the whole process tree is killed on timeout. Also voice processing and mastering.
 
-## Installation
+> Code comments, CLI messages and defaults are in **French**. The speech pipeline is tuned for French: Whisper language, filler words, number spelling and the forced aligner. See [Language](#language).
+
+## How it fits together
+
+```mermaid
+flowchart LR
+    A[rush.mp4 + prompteur.txt] --> B[derush.py<br/>Whisper vs script]
+    B --> C[clignements.py<br/>blinks at cuts]
+    C --> D[align.py<br/>word timings]
+    D --> E[montage.json<br/>your edit]
+    E --> F[assemble.py<br/>Remotion render + mastering]
+    F --> G[controle.py<br/>measured checks + sheets]
+```
+
+`tools/reel.py` chains the first steps for one video folder.
+
+## Which tools work on their own
+
+| Tool | Input | Output | Needs |
+|---|---|---|---|
+| `derush.py` | video + script (one sentence per line) | `cut.mp4`, `cuts.json`, `derush.txt` | ffmpeg, faster-whisper |
+| `transcribe.py` | audio file | word-level JSON + timestamped text | faster-whisper |
+| `clignements.py` | reel folder after `derush.py` | report; `--appliquer --rendre` fixes the cuts | ffmpeg, MediaPipe model |
+| `align.py` | `cut.mp4` + `cuts.json` | word timings (`startMs`/`endMs`) | `requirements-torch.txt` |
+| `phrases.py` | reel folder with `work/words.json` | `work/phrases.md`, one timestamped line per sentence | – |
+| `respirations.py` | voice WAV + word timings | the same voice with breaths lowered, same duration | numpy |
+| `sfx_index.py` | your sound library in `assets/sfx/` | `assets/sfx/index.json` (duration, peak, RMS, attack, tags) | ffmpeg |
+| `verrou_rendu.py` | (library) | cross-process render lock + `lancer_rendu()` with tree kill | – |
+| `matte.py` | video | alpha matte (RobustVideoMatting or BiRefNet) | `requirements-torch.txt`, GPU |
+| `eye_contact.py` | video | gaze corrected with NVIDIA Maxine | NVIDIA API key + NIM client |
+
+These need **your own Remotion project** (not included):
+
+| Tool | What it expects |
+|---|---|
+| `assemble.py` | A `Reel` composition that takes the generated `work/props.json`, with the project path in `MOTION_LAB_STUDIO`. The `montage.json` format follows the props of that composition. |
+| `scene_remotion.py` | `<code>-Scene-Tall` and `<code>-Scene-Wide` compositions. |
+| `controle.py`, `marges.py`, `frise.py`, `composition.py`, `planche.py`, `aveugle.py` | A reel assembled by `assemble.py` (`final.mp4` + `work/props.json`). |
+
+Treat these as a reference implementation of a measured QC pipeline. Adapting `assemble.py` to your composition is the expected path.
+
+## Install
+
+Requirements: Python 3.11+ and `ffmpeg`/`ffprobe` on the `PATH`. Node.js is needed only for the Remotion tools.
 
 ```bash
+git clone https://github.com/assinscreedFC/motion-lab-v2.git motion-lab
+cd motion-lab
 python -m venv .venv
-.venv/Scripts/activate        # Linux/macOS : source .venv/bin/activate
+source .venv/bin/activate            # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-python tools/telecharger_modeles.py   # modèle MediaPipe Face Landmarker (Apache 2.0), sha256 vérifié
-cp .env.example .env                  # seulement si vous utilisez le regard NVIDIA
+python tools/telecharger_modeles.py  # MediaPipe Face Landmarker (Apache 2.0), sha256-checked
+# optional:
+pip install -r requirements-torch.txt  # align.py, matte.py
+cp .env.example .env                    # only for eye_contact.py (NVIDIA key)
 ```
 
-`reel.py` lance certaines étapes avec un interpréteur dédié : `MOTION_LAB_PYTHON` (défaut `.venv/Scripts/python.exe`) et `MOTION_LAB_PYTHON_TORCH` (défaut `.venv-matting/Scripts/python.exe`, environnement avec `torchaudio`).
-
-## Utilisation
-
-Un reel est un dossier `reels/<nom>/` avec `rush/<vidéo>` et `prompteur.txt`.
+No NVIDIA GPU? Whisper defaults to CUDA. Run it on the CPU with:
 
 ```bash
-python -I tools/reel.py reels/<nom>              # dérush, clignements, regard, calage des mots -> work/
-python tools/assemble.py reels/<nom>             # montage.json -> rendu Remotion -> mastering -> final.mp4
-python tools/controle.py reels/<nom>             # contrôles ; code de sortie 1 en cas d'échec
-python tools/scene_remotion.py rendre <code> H02:tall   # rendre une scène à la file
-python tools/telecharger_modeles.py              # (re)télécharger le modèle de visage
+export MOTION_LAB_WHISPER_DEVICE=cpu MOTION_LAB_WHISPER_COMPUTE=int8   # slower, but works anywhere
 ```
 
-Les sorties de contrôle (planches, frise) sont écrites dans `reels/<nom>/work/controle/`.
-Les sons sont pris dans une banque `assets/sfx/` que vous fournissez (`tools/sfx_index.py` en construit l'index) ; aucun son n'est distribué ici.
+## Quick start: rough cut of one take
+
+```bash
+mkdir -p reels/demo/rush
+cp my_take.mp4 reels/demo/rush/
+printf "First sentence of the script.\nSecond sentence.\n" > reels/demo/prompteur.txt
+
+python tools/derush.py reels/demo/rush/my_take.mp4 reels/demo/prompteur.txt reels/demo/work
+# -> reels/demo/work/cut.mp4   the cut
+# -> reels/demo/work/derush.txt which take was kept for each sentence, and why
+```
+
+The script may carry delivery tags such as `[pause]` or `[monte]`. They are stripped before matching. Use `--reuse` to skip re-transcription: the cache is invalidated when the video file changes.
+
+Full chain for one folder (rough cut, blinks, gaze, word timings):
+
+```bash
+python tools/reel.py reels/demo
+```
+
+## Configuration
+
+All settings are optional environment variables (see `.env.example`).
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `MOTION_LAB_WHISPER_MODEL` | `large-v3` | faster-whisper model |
+| `MOTION_LAB_WHISPER_DEVICE` | `cuda` | `cuda`, `cpu` or `auto` |
+| `MOTION_LAB_WHISPER_COMPUTE` | `float16` | e.g. `int8` on CPU |
+| `MOTION_LAB_LANGUAGE` | `fr` | Whisper language |
+| `MOTION_LAB_STUDIO` | `./studio` | path to your Remotion project |
+| `MOTION_LAB_PYTHON`, `MOTION_LAB_PYTHON_TORCH` | `.venv`, `.venv-matting` if present, else the current Python | interpreters used by `reel.py` |
+| `DEEP_FILTER` | `deep-filter` on `PATH` | [DeepFilterNet](https://github.com/Rikorose/DeepFilterNet) voice denoiser (optional) |
+| `NVIDIA_API_KEY` | – | `eye_contact.py` only |
+
+## Language
+
+`MOTION_LAB_LANGUAGE` changes what Whisper listens for. Some parts stay French-specific:
+
+- the filler-word list in `derush.py`;
+- number spelling (`num2words`, French);
+- the wav2vec2 VoxPopuli FR model in `align.py`.
+
+Pull requests that make these configurable are welcome.
 
 ## Tests
 
 ```bash
 pip install -r requirements-dev.txt
 python tools/telecharger_modeles.py
-python -m pytest tests -q -p no:cacheprovider --cov=tools --cov-report=term
+python -m pytest tests -q --cov=tools     # ~470 tests, ~89% coverage, ~1-2 min
 python -m ruff check tools tests
 ```
 
-Deux tests comparent les noms de sons et de transitions au code TypeScript du projet Remotion ; ils sont ignorés si ce projet est absent.
+The suite generates its videos with ffmpeg (`testsrc`, `sine`): no media is checked in. Tests that need the Remotion project, torchaudio or DeepFilterNet are skipped when those are missing. CI runs on Ubuntu, and development happens on Windows.
 
-## Sécurité des dépendances optionnelles
+## Security notes on optional dependencies
 
-- `matte.py` charge BiRefNet avec `trust_remote_code=True` : le code Python du dossier `BIREFNET_DIR` est exécuté. N'utilisez qu'un modèle de source sûre (dépôt officiel, révision épinglée).
-- `matte.py` et `om.py` importent du code cloné dans `vendor/` (RobustVideoMatting, OpenMontage), qui tourne avec vos droits. Clonez-les depuis leurs dépôts officiels. OpenMontage est sous AGPL-3.0, une licence différente de celle de ce dépôt : il n'est pas redistribué ici.
-- `eye_contact.py` passe la clé NVIDIA en argument `--api-key` au client NIM : elle est visible dans la liste des processus de la machine. Ne l'utilisez pas sur une machine partagée.
+- `matte.py` loads BiRefNet with `trust_remote_code=True`. Python code from `BIREFNET_DIR` is executed, so use only an official model at a pinned revision.
+- `matte.py` and `om.py` import code cloned into `vendor/` (RobustVideoMatting, OpenMontage), and it runs with your permissions. Clone those projects from their official repositories. OpenMontage is AGPL-3.0, a different license from this repository's, and it is not redistributed here.
+- `eye_contact.py` passes the NVIDIA key to the NIM client as `--api-key`, so the key shows in the process list. Avoid running it on shared machines.
 
-## Licences
+## License
 
-Code : MIT (`LICENSE`). Police IBM Plex Mono : SIL OFL 1.1 (`fonts/OFL.txt`). Modèle Face Landmarker : Apache 2.0 (Google, téléchargé).
+- Code: [MIT](LICENSE).
+- IBM Plex Mono font: SIL OFL 1.1 (`fonts/OFL.txt`).
+- MediaPipe Face Landmarker model: Apache 2.0. It is downloaded, not bundled.
+- No sound effects are distributed: bring your own library.

@@ -756,12 +756,12 @@ def transcribe_chunks(audio: np.ndarray, spans: list[tuple[float, float]], scrip
     Le texte du prompteur sert d'invite : les morceaux courts gardent le vocabulaire du reel.
     """
     sys.path.insert(0, str(Path(__file__).resolve().parent))  # lancé avec -I : tools/ n'est pas dans le path
-    from transcribe import LANGUAGE, MODEL, add_cuda_dlls
+    from transcribe import COMPUTE, DEVICE, LANGUAGE, MODEL, add_cuda_dlls
 
     add_cuda_dlls()
     from faster_whisper import WhisperModel
 
-    model = WhisperModel(MODEL, device="cuda", compute_type="float16")
+    model = WhisperModel(MODEL, device=DEVICE, compute_type=COMPUTE)
     sub_spans = detect_speech(audio, SR, SUB_PAUSE, 0.0)
     chunks = []
     for span in spans:

@@ -1,4 +1,5 @@
 import subprocess
+from pathlib import Path
 
 import pytest
 import reel
@@ -117,3 +118,17 @@ def test_main_s_arrete_quand_une_etape_finit_sans_sortie(folder, monkeypatch, ca
     monkeypatch.setattr(reel.subprocess, "run", lambda cmd, cwd, check: subprocess.CompletedProcess(cmd, 0))
     assert reel.main([str(folder), "--until", "derush"]) == 1
     assert "sans sortie" in capsys.readouterr().err
+
+
+def test_interpreteur_variable_puis_venv_puis_courant(tmp_path, monkeypatch):
+    import sys
+
+    monkeypatch.setattr(reel, "ROOT", tmp_path)
+    monkeypatch.delenv("MOTION_LAB_PYTHON", raising=False)
+    assert reel.interpreteur("MOTION_LAB_PYTHON", ".venv") == Path(sys.executable)
+    linux = tmp_path / ".venv" / "bin" / "python"
+    linux.parent.mkdir(parents=True)
+    linux.touch()
+    assert reel.interpreteur("MOTION_LAB_PYTHON", ".venv") == linux
+    monkeypatch.setenv("MOTION_LAB_PYTHON", "/opt/py")
+    assert reel.interpreteur("MOTION_LAB_PYTHON", ".venv") == Path("/opt/py")

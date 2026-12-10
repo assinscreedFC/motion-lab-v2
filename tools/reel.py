@@ -22,8 +22,21 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PY_MAIN = Path(os.environ.get("MOTION_LAB_PYTHON", ROOT / ".venv" / "Scripts" / "python.exe"))
-PY_TORCH = Path(os.environ.get("MOTION_LAB_PYTHON_TORCH", ROOT / ".venv-matting" / "Scripts" / "python.exe"))
+
+
+def interpreteur(variable: str, venv: str) -> Path:
+    """Python d'une étape : variable d'environnement, sinon le venv s'il existe (Windows ou Linux/macOS),
+    sinon l'interpréteur courant."""
+    if os.environ.get(variable):
+        return Path(os.environ[variable])
+    for relatif in ("Scripts/python.exe", "bin/python"):
+        if (ROOT / venv / relatif).exists():
+            return ROOT / venv / relatif
+    return Path(sys.executable)
+
+
+PY_MAIN = interpreteur("MOTION_LAB_PYTHON", ".venv")
+PY_TORCH = interpreteur("MOTION_LAB_PYTHON_TORCH", ".venv-matting")
 PY_SYSTEME = sys.executable  # numpy et mediapipe : site-packages utilisateur, absent de .venv
 VIDEO_EXT = {".mp4", ".mov", ".m4v"}
 STEP_NAMES = ("derush", "clignements", "regard", "mots")
