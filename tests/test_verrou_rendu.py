@@ -1,6 +1,7 @@
 import os
 import subprocess
 import sys
+import threading
 import time
 
 import pytest
@@ -65,6 +66,7 @@ def test_verrou_attend_la_fin_du_detenteur(tmp_path):
     """assemble.py attend son tour au lieu d'échouer (« un autre rendu tourne »)."""
     chemin = tmp_path / "v.lock"
     p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(4)"])
+    threading.Thread(target=p.wait, daemon=True).start()  # POSIX : sans wait, enfant zombie = « vivant »
     chemin.write_text(str(p.pid))
     debut = time.time()
     with vr.verrou(chemin, attente_max=30):
@@ -129,13 +131,31 @@ def test_rendu_bloque_sous_windows_tue_l_arbre_du_processus_lance(monkeypatch):
     assert appels == [["taskkill", "/T", "/F", "/PID", "4242"]]
 
 
-def test_rendu_bloque_ailleurs_tue_le_processus(monkeypatch):
+def test_rendu_bloque_ailleurs_tue_le_groupe_du_processus(monkeypatch):
     _FauxPopen.instances = []
+    groupes = []
     monkeypatch.setattr(vr.subprocess, "Popen", _FauxPopen)
     monkeypatch.setattr(vr.sys, "platform", "linux")
+    monkeypatch.setattr(vr.os, "killpg", lambda pid, sig: groupes.append((pid, sig)), raising=False)
+    monkeypatch.setattr(vr.signal, "SIGKILL", 9, raising=False)
     with pytest.raises(subprocess.TimeoutExpired):
         vr.lancer_rendu(["npx"], cwd=None, delai=1)
-    assert _FauxPopen.instances[0].tue
+    assert _FauxPopen.instances[0].tue and groupes == [(4242, 9)]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="groupe de processus POSIX")
+def test_rendu_bloque_tue_aussi_les_petits_enfants(tmp_path):
+    fichier = tmp_path / "pid"
+    code = ("import subprocess, sys, time; "
+            "e = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
+            f"open({str(fichier)!r}, 'w').write(str(e.pid)); time.sleep(60)")
+    with pytest.raises(subprocess.TimeoutExpired):
+        vr.lancer_rendu([sys.executable, "-c", code], cwd=tmp_path, delai=3)
+    petit_enfant = int(fichier.read_text())
+    fin = time.time() + 5
+    while vr.processus_vivant(petit_enfant) and time.time() < fin:
+        time.sleep(0.1)
+    assert not vr.processus_vivant(petit_enfant)
 
 
 def test_rendu_en_echec_leve_calledprocesserror(tmp_path):

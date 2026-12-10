@@ -6,6 +6,7 @@ par un autre processus). Attendre ici remplace les boucles d'attente en arrière
 """
 import ctypes
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -48,6 +49,11 @@ def _tuer_arbre(proc: subprocess.Popen) -> None:
     """Tue le processus lancé et ses descendants (sous Windows npx.cmd -> cmd -> node -> chrome survivent à kill)."""
     if sys.platform == "win32":
         subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, timeout=30)
+    else:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)  # groupe créé par lancer_rendu (start_new_session)
+        except OSError:
+            pass  # déjà terminé
     try:
         proc.kill()
     except OSError:
@@ -57,7 +63,8 @@ def _tuer_arbre(proc: subprocess.Popen) -> None:
 def lancer_rendu(cmd: list[str], cwd: Path | None, delai: float) -> None:
     """Lance `cmd` (Remotion) et attend au plus `delai` s ; à l'expiration, tue l'arbre du seul processus lancé
     puis relève TimeoutExpired. Code de sortie non nul : CalledProcessError."""
-    with subprocess.Popen(cmd, cwd=cwd) as proc:
+    # POSIX : nouvelle session, pour tuer tout le groupe (node, chrome) d'un coup
+    with subprocess.Popen(cmd, cwd=cwd, start_new_session=sys.platform != "win32") as proc:
         try:
             code = proc.wait(timeout=delai)
         except BaseException:  # délai, Ctrl-C : aucun descendant orphelin

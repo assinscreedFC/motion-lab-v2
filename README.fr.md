@@ -71,7 +71,7 @@ Ces outils sont une implémentation de référence d'un contrôle qualité mesur
 
 ## Installation
 
-Il faut Python 3.11 ou plus, et `ffmpeg`/`ffprobe` dans le `PATH`. Node.js ne sert qu'aux outils Remotion.
+Il faut Python 3.11 ou plus, et `ffmpeg`/`ffprobe` dans le `PATH`. Node.js ne sert qu'aux outils Remotion. Sous Linux, MediaPipe demande aussi `libegl1` et `libgles2` (`sudo apt install ffmpeg libegl1 libgles2`).
 
 ```bash
 git clone https://github.com/assinscreedFC/motion-lab-v2.git motion-lab

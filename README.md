@@ -24,7 +24,7 @@ You film yourself reading a script and do many retakes. Turning that footage int
   - a timeline strip with frames, waveform, spoken words and sound effects;
   - per-shot composition contact sheets;
   - a "blind test" pack, so a reviewer with no context can say what each scene shows.
-- **Remotion assembly helpers.** A render queue with a crash-safe file lock: one render at a time, a dead process's lock is reclaimed, and the whole process tree is killed on timeout. Also voice processing and mastering.
+- **Remotion assembly helpers.** A render queue with a crash-safe file lock: one render at a time, a dead process's lock is reclaimed, and the whole process tree is killed on timeout (`taskkill /T` on Windows, process group elsewhere). Also voice processing and mastering.
 
 > Code comments, CLI messages and defaults are in **French**. The speech pipeline is tuned for French: Whisper language, filler words, number spelling and the forced aligner. See [Language](#language).
 
@@ -69,7 +69,7 @@ Treat these as a reference implementation of a measured QC pipeline. Adapting `a
 
 ## Install
 
-Requirements: Python 3.11+ and `ffmpeg`/`ffprobe` on the `PATH`. Node.js is needed only for the Remotion tools.
+Requirements: Python 3.11+ and `ffmpeg`/`ffprobe` on the `PATH`. Node.js is needed only for the Remotion tools. On Linux, MediaPipe also needs `libegl1` and `libgles2` (`sudo apt install ffmpeg libegl1 libgles2`).
 
 ```bash
 git clone https://github.com/assinscreedFC/motion-lab-v2.git motion-lab

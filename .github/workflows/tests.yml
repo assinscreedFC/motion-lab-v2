@@ -21,8 +21,8 @@ jobs:
           cache-dependency-path: |
             requirements.txt
             requirements-dev.txt
-      - name: ffmpeg
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: ffmpeg et libs MediaPipe
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg libegl1 libgles2
       - name: Dépendances
         run: pip install -r requirements.txt -r requirements-dev.txt
       - name: Modèle MediaPipe
